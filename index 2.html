@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="tg">
+<meta charset="utf-8">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#1d5fd1">
+<title>Сурату ҷавоб</title>
+<meta name="claude:search" content="A Tajik homework-helper app: take a photo of a question, get an explained answer, and hear it read aloud. Simple notebook-style page.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#eef3f8;--card:#fff;--ink:#14233b;--acc:#1d5fd1;--line:#c5d3e6;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101927;--card:#19253a;--ink:#e8eef8;--acc:#6ea0ff;--line:#304262;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101927;--card:#19253a;--ink:#e8eef8;--acc:#6ea0ff;--line:#304262;color-scheme:dark}
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:1.2rem}
+h1{margin:.2rem 0 1rem;font-size:1.7rem}
+.btn{display:block;width:100%;box-sizing:border-box;margin:.6rem 0;padding:.9rem;border:2px solid var(--acc);border-radius:12px;background:var(--acc);color:var(--bg);font:600 1.05rem system-ui;text-align:center;cursor:pointer}
+.alt{background:transparent;color:var(--acc)}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+label:focus-within{outline:3px solid var(--ink)}
+img{max-width:100%;border-radius:12px}
+#out{white-space:pre-wrap;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1rem;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+</style>
+<main>
+<h1>Сурату ҷавоб</h1>
+<p id="msg">Саволро сурат гиред. Ҷавоб бо шарҳ меояд.</p>
+<label class="btn">Сурат гирифтан<input id="cam" type="file" accept="image/*" capture="environment"></label>
+<label class="btn alt">Аз галерея интихоб кардан<input id="gal" type="file" accept="image/*"></label>
+<textarea id="q" rows="3" aria-label="Савол" placeholder="Ё саволатонро дар ин ҷо нависед" style="box-sizing:border-box;width:100%;padding:.8rem;border:2px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);font:inherit"></textarea>
+<button class="btn" id="send">Фиристодани савол</button>
+<img id="pic" alt="Сурати савол" hidden>
+<div id="out" hidden></div>
+<button class="btn" id="say" hidden>Бо овоз хондан</button>
+<button class="btn alt" id="stop" hidden>Қатъ кардани овоз</button>
+<button class="btn alt" id="mic">Фармони овозиро фаъол кардан</button>
+</main>
+<script>
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+const $=id=>document.getElementById(id);
+let busy=false;
+function getKey(){let k="";try{k=localStorage.getItem("key")||""}catch(e){}if(!k){k=(prompt("Калиди API-и Claude-ро ворид кунед")||"").trim();try{localStorage.setItem("key",k)}catch(e){}}return k}
+function b64(blob){return new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(",")[1]);r.onerror=no;r.readAsDataURL(blob)})}
+async function sample(prompt_,{images=[]}){
+const key=getKey();if(!key)throw{msg:"Бе калиди API кор намекунад."};
+const content=[];for(const i of images)content.push({type:"image",source:{type:"base64",media_type:"image/jpeg",data:await b64(i)}});
+content.push({type:"text",text:prompt_});
+const res=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"content-type":"application/json","x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},body:JSON.stringify({model:"claude-sonnet-5-6",max_tokens:8000,messages:[{role:"user",content}]})});
+if(res.status===401){try{localStorage.removeItem("key")}catch(e){}throw{msg:"Калид нодуруст аст. Аз нав кӯшиш кунед."}}
+if(res.status===429)throw{code:"rate_limited"};
+if(!res.ok)throw{msg:"Хатогӣ "+res.status+". Тавозуни ҳисоби API-ро тафтиш кунед."};
+const d=await res.json();
+return{text:d.content.filter(c=>c.type==="text").map(c=>c.text).join(""),truncated:d.stop_reason==="max_tokens"}}
+function shrink(file){return new Promise((ok,no)=>{const i=new Image(),u=URL.createObjectURL(file);i.onload=()=>{const k=Math.min(1,1600/Math.max(i.width,i.height)),c=document.createElement("canvas");c.width=i.width*k;c.height=i.height*k;c.getContext("2d").drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(b=>b?ok(b):no(),"image/jpeg",.85)};i.onerror=no;i.src=u})}
+async function solve(e){
+const typed=e.target.id==="send",f=typed?null:e.target.files[0],text=typed?$("q").value.trim():"";if(!typed)e.target.value="";
+if((!f&&!text)||busy)return;busy=true;stop();
+$("say").hidden=$("stop").hidden=true;
+$("out").hidden=false;$("out").textContent="Ҷавоб тайёр шуда истодааст…";if(navigator.vibrate)navigator.vibrate(200);
+try{
+const img=f?await shrink(f):null;
+if(img)$("pic").src=URL.createObjectURL(img);$("pic").hidden=!img;
+const r=await sample((text?"Ба ин савол ҷавоб деҳ: "+text+"\n":"Саволи дар сурат бударо ҳал кун. ")+" Ба забони тоҷикӣ ҷавоб деҳ (агар савол машқи забони дигар бошад, ҷавобро бо ҳамон забон деҳу шарҳро тоҷикӣ). Ин тест аст: ҳамаи саволҳоро аз аввал то охир бо тартиб ҳал кун, ҳеҷ кадомро нагузар. Барои ҳар як: рақами савол, танҳо варианти дуруст (ҳарф ё ҷавоби хеле кӯтоҳ), дар як сатр. Ягон шарҳ, муқаддима ва ҷумлаи дароз нанавис, ҳатто агар дар боло шарҳ хоста шуда бошад. Матни оддӣ, бе Markdown ва LaTeX. Агар сурат норавшан бошад, бигӯ, ки аз нав гирад.",{...(img?{images:[img]}:{}),cache:false,onText:({text})=>$("out").textContent=text});
+$("out").textContent=r.text+(r.truncated?"\nҶавоб пурра набаромад. Саволҳои боқимондаро алоҳида сурат гиред.":"");$("say").hidden=false;if(navigator.vibrate)navigator.vibrate([200,150,200]);$("say").onclick();
+}catch(x){$("out").textContent=x&&x.msg?x.msg:x&&x.code==="rate_limited"?"Дархостҳо зиёд шуданд. Каме баъдтар кӯшиш кунед.":"Нашуд. Аз нав кӯшиш кунед."}
+finally{busy=false}
+}
+function stop(){if(window.speechSynthesis)speechSynthesis.cancel()}
+$("say").onclick=()=>{
+if(!window.speechSynthesis){$("msg").textContent="Ин телефон овозхонӣ надорад.";return}
+stop();$("stop").hidden=false;
+const vs=speechSynthesis.getVoices(),ru=vs.filter(v=>v.lang.startsWith("ru")),tg=vs.find(v=>v.lang.startsWith("tg")),v=tg||ru.find(v=>/enhanced|premium|natural|google|milena/i.test(v.name+v.voiceURI))||ru[0];
+const map={"ҷ":"дж","қ":"к","ғ":"г","ҳ":"х","ӯ":"у","ӣ":"ий","ъ":""};
+const clean=s=>tg?s:s.toLowerCase().replace(/[ҷқғҳӯӣъ]/g,c=>map[c]);
+for(const part of $("out").textContent.match(/[^.!?\n]{1,200}[.!?]?/g)||[]){const u=new SpeechSynthesisUtterance(clean(part));u.rate=.85;if(v){u.voice=v;u.lang=v.lang}else u.lang="ru-RU";speechSynthesis.speak(u)}
+};
+$("stop").onclick=stop;
+$("mic").onclick=()=>{
+const R=window.SpeechRecognition||window.webkitSpeechRecognition,fail=()=>{$("mic").textContent="Микрофон дастрас нест. «Бо овоз хондан»-ро пахш кунед";$("mic").disabled=true};
+if(!R)return fail();
+const r=new R();let off=false,last=0;r.lang="ru-RU";r.continuous=true;r.interimResults=true;
+r.onstart=()=>{$("mic").textContent="Гӯш карда истодаам. «Reset» гӯед";$("mic").disabled=true};
+r.onresult=e=>{const t=e.results[e.results.length-1][0].transcript.toLowerCase();if(/reset|ресет|ризет|резет|аз нав/.test(t)&&!$("say").hidden&&Date.now()-last>4000){last=Date.now();$("say").onclick()}};
+r.onerror=e=>{if(["not-allowed","service-not-allowed","audio-capture","language-not-supported"].includes(e.error)){off=true;fail()}};
+r.onend=()=>{if(!off)setTimeout(()=>{try{r.start()}catch(e){fail()}},300)};
+try{r.start()}catch(e){fail()}
+};$("send").onclick=solve;$("cam").onchange=$("gal").onchange=solve;
+if(window.speechSynthesis)speechSynthesis.getVoices();
+</script>
